@@ -1,6 +1,7 @@
 # Import all required libraries
 import mlflow
 import mlflow.sklearn
+import mlflow.genai
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 
@@ -8,6 +9,9 @@ from sklearn.metrics import accuracy_score
 from sklearn.linear_model import LogisticRegression
 from sklearn.datasets import load_iris
 from sklearn.model_selection import train_test_split
+
+# Set tracking URI to SQLite (required for Prompt Registry / genai features)
+mlflow.set_tracking_uri("sqlite:///mlflow.db")
 
 # Set Experiment
 mlflow.set_experiment("Iris-Classification")
@@ -58,7 +62,7 @@ with mlflow.start_run(run_name="baseline") as run:
     # Log Model
     model_info = mlflow.sklearn.log_model(
         sk_model=logistic_model,
-        name="logistic_model",
+        artifact_path="logistic_model",
         registered_model_name="Iris_Classifier"
     )
 
@@ -96,9 +100,54 @@ with mlflow.start_run(run_name="baseline") as run:
     # Log image to MLflow
     mlflow.log_artifact("iris_3d_plot.png")
 
+    # ----------------------------
+    # Register a Prompt for Explaining Predictions
+    # ----------------------------
+    prompt = mlflow.genai.register_prompt(
+        name="iris-prediction-explainer",
+        template="""You are a botanist assistant explaining a machine learning prediction.
+
+A logistic regression model predicted the species **{{predicted_species}}** for an Iris flower with these measurements:
+- Sepal length: {{sepal_length}} cm
+- Sepal width: {{sepal_width}} cm
+- Petal length: {{petal_length}} cm
+- Petal width: {{petal_width}} cm
+
+The model's overall test accuracy was {{model_accuracy}}. Explain in 2-3 sentences why these measurements are consistent with {{predicted_species}}, referencing typical characteristics of that species.""",
+        commit_message=f"Prompt for baseline logistic regression run (acc={accuracy:.4f})",
+        tags={
+            "task": "explanation",
+            "dataset": "iris",
+            "model_type": "logistic_regression",
+            "run_id": run.info.run_id
+        },
+    )
+
     print("Baseline Accuracy:", accuracy)
     print("Run ID:", run.info.run_id)
     print("Model URI:", model_info.model_uri)
+    print("✅ Prompt registered:", prompt.uri)
 
 print("\n✅ Training Completed Successfully!")
 
+# ----------------------------
+# Use the Registered Prompt to Explain a Prediction
+# ----------------------------
+species_names = iris.target_names
+sample_idx = 0
+sample = X_test[sample_idx]
+predicted_class = y_pred[sample_idx]
+
+loaded_prompt = mlflow.genai.load_prompt(prompt.uri)
+
+formatted_text = loaded_prompt.format(
+    predicted_species=species_names[predicted_class],
+    sepal_length=sample[0],
+    sepal_width=sample[1],
+    petal_length=sample[2],
+    petal_width=sample[3],
+    model_accuracy=f"{accuracy:.2%}"
+)
+
+print("\n📝 Generated Explanation Prompt:\n")
+print(formatted_text)

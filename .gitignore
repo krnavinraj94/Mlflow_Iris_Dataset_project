@@ -1,0 +1,9 @@
+venv/
+venv2/
+__pycache__/
+*.pyc
+mlflow.db
+mlruns/
+mlartifacts/
+iris_3d_plot.png
+.vscode/
